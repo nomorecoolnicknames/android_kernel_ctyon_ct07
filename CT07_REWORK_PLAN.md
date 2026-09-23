@@ -651,3 +651,28 @@ belt-and-braces).
   already contains both the safe stamps and the non-PIC codegen; a fresh
   build from this commit is for the production profile (and for
   reproducibility of the fix itself), not a new hypothesis.
+
+### 2026-09-23 — bfe5ee0c: drop `CONFIG_ARM_APPENDED_DTB` (boot on LK's tree, like stock)
+
+- **FACT:** the stock zImage decompressor (`boot-stock.bin`, kernel
+  `21b31df8…`, gzip at 16943) has no libfdt/`atags_to_fdt`; ours (gzip at
+  25302) carries `/chosen`, `bootargs`, `linux,initrd-start`, `/memory`.
+  `compressed/head.S:352` then does an unconditional `mov r8, r6` — the
+  kernel boots on the raw appended DTB (`/memory` 0x80000000 = 2 GiB, no
+  `atag,*`, DTS bootargs) instead of the tree LK patched at `tags`
+  (`boot_linux_fdt` @ LK 0x41e18834 reads only magic/totalsize of the
+  appended DTB and edits `r8`=tags; live stock system: `/memory` 0x1fea0000,
+  chosen `atag,boot/mem/devinfo/videolfb/…`).
+- Introduced by `4a7d102e` (2026-06-11); every build since carries it; MTK's
+  own `vz6737t_35g_a_m0_defconfig` never had it.
+- **Change:** `ct07_defconfig` + `ct07_bringup_defconfig`:
+  `# CONFIG_ARM_APPENDED_DTB is not set`; `BUILD_ARM_APPENDED_DTB_IMAGE`
+  stays (LK needs the DTB behind the zImage).
+- Builds: `prod-noappdtb-20260923` (zImage-dtb `67600222…`, System.map ==
+  prod-nopic, decompressed Image == prod-nopic except 20 build-id bytes),
+  `bringup-noappdtb-20260923`.
+- **Expected next marker:** p7 = `boot-r4-noappdtb-prod.img` → `/proc/version`
+  `3.18.19+ (ct07@forge)`, `/proc/device-tree/memory@40000000/reg`
+  `…1f ea 00 00`, chosen has `atag,*`. Same WDT-5 / `fiq step 0` signature →
+  H1 not the only killer, flash `boot-r4-noappdtb-bringup.img` and read the
+  highest stamp. Report: ctyon `docs/run_reports/ct07_kernel_why_dead_20260923.md`.
