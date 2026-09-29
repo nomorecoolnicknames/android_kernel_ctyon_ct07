@@ -28,7 +28,10 @@ void __iomem *kp_base;
 static unsigned int kp_irqnr;
 struct input_dev *kpd_input_dev;
 static bool kpd_suspend;
-static int kpd_show_hw_keycode = 1;
+/* ct07: no per-key lines in the kernel log unless asked for (they log every
+ * key press into dmesg/pstore); enable with
+ * /sys/module/kpd/parameters/kpd_show_hw_keycode */
+static int kpd_show_hw_keycode;
 static int kpd_show_register = 1;
 static char call_status;
 struct wake_lock kpd_suspend_lock;	/* For suspend usage */
@@ -348,7 +351,8 @@ static void kpd_pwrkey_eint_handler(void)
 #ifdef CONFIG_KPD_PWRKEY_USE_PMIC
 void kpd_pwrkey_pmic_handler(unsigned long pressed)
 {
-	kpd_print("Power Key generate, pressed=%ld\n", pressed);
+	if (kpd_show_hw_keycode)
+		kpd_print("Power Key generate, pressed=%ld\n", pressed);
 	if (!kpd_input_dev) {
 		kpd_print("KPD input device not ready\n");
 		return;
@@ -365,7 +369,8 @@ void kpd_pwrkey_pmic_handler(unsigned long pressed)
 
 void kpd_pmic_rstkey_handler(unsigned long pressed)
 {
-	kpd_print("PMIC reset Key generate, pressed=%ld\n", pressed);
+	if (kpd_show_hw_keycode)
+		kpd_print("PMIC reset Key generate, pressed=%ld\n", pressed);
 	if (!kpd_input_dev) {
 		kpd_print("KPD input device not ready\n");
 		return;
@@ -408,19 +413,22 @@ static void kpd_keymap_handler(unsigned long data)
 			BUG_ON(hw_keycode >= KPD_NUM_KEYS);
 			linux_keycode = kpd_keymap[hw_keycode];
 			if (unlikely(linux_keycode == 0)) {
-				kpd_print("Linux keycode = 0\n");
+				if (kpd_show_hw_keycode)
+					kpd_print("Linux keycode = 0\n");
 				continue;
 			}
 			kpd_aee_handler(linux_keycode, pressed);
 
 			input_report_key(kpd_input_dev, linux_keycode, pressed);
 			input_sync(kpd_input_dev);
-			kpd_print("report Linux keycode = %u\n", linux_keycode);
+			if (kpd_show_hw_keycode)
+				kpd_print("report Linux keycode = %u\n", linux_keycode);
 		}
 	}
 
 	memcpy(kpd_keymap_state, new_state, sizeof(new_state));
-	kpd_print("save new keymap state\n");
+	if (kpd_show_hw_keycode)
+		kpd_print("save new keymap state\n");
 	enable_irq(kp_irqnr);
 }
 
