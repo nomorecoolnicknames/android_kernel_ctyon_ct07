@@ -21,7 +21,8 @@
 static u8 kpd_pwrkey_state = !KPD_PWRKEY_POLARITY;
 #endif
 
-static int kpd_show_hw_keycode = 1;
+/* ct07: no per-key lines in the kernel log (see kpd.c) */
+static int kpd_show_hw_keycode;
 #ifndef EVB_PLATFORM
 static int kpd_enable_lprst = 1;
 #endif
@@ -174,17 +175,20 @@ static void kpd_factory_mode_handler(void)
 			BUG_ON(hw_keycode >= KPD_NUM_KEYS);
 			linux_keycode = kpd_dts_data.kpd_hw_init_map[hw_keycode];
 			if (unlikely(linux_keycode == 0)) {
-				kpd_print("Linux keycode = 0\n");
+				if (kpd_show_hw_keycode)
+					kpd_print("Linux keycode = 0\n");
 				continue;
 			}
 			input_report_key(kpd_input_dev, linux_keycode, pressed);
 			input_sync(kpd_input_dev);
-			kpd_print("factory_mode report Linux keycode = %u\n", linux_keycode);
+			if (kpd_show_hw_keycode)
+				kpd_print("factory_mode report Linux keycode = %u\n", linux_keycode);
 		}
 	}
 
 	memcpy(kpd_keymap_state, new_state, sizeof(new_state));
-	kpd_print("save new keymap state\n");
+	if (kpd_show_hw_keycode)
+		kpd_print("save new keymap state\n");
 }
 
 /********************************************************************/
@@ -382,7 +386,8 @@ void kpd_pwrkey_handler_hal(unsigned long data)
 	if (kpd_show_hw_keycode)
 		kpd_print(KPD_SAY "(%s) HW keycode = using EINT\n", pressed ? "pressed" : "released");
 	input_report_key(kpd_input_dev, kpd_dts_data.kpd_sw_pwrkey, pressed);
-	kpd_print("report Linux keycode = %u\n", kpd_dts_data.kpd_sw_pwrkey);
+	if (kpd_show_hw_keycode)
+		kpd_print("report Linux keycode = %u\n", kpd_dts_data.kpd_sw_pwrkey);
 	input_sync(kpd_input_dev);
 
 	/* for detecting the return to old_state */
