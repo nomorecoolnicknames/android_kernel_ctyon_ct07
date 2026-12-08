@@ -24,6 +24,9 @@
 #include <linux/mutex.h>
 #include <linux/i2c.h>
 #include <linux/leds.h>
+#ifdef CONFIG_CT07_TORCH
+#include "../ct07_torch.h"
+#endif
 
 
 
@@ -255,6 +258,12 @@ int readReg(int reg)
 int FL_Enable(void)
 {
 	char buf[2];
+#ifdef CONFIG_CT07_TORCH
+	/* No LM3642 on the CT07: every duty lights the torch LED, as on stock. */
+	if (g_duty < 0)
+		g_duty = 0;
+	return ct07_torch_set(1);
+#endif
 /* char bufR[2]; */
 	if (g_duty < 0)
 		g_duty = 0;
@@ -319,6 +328,9 @@ int FL_Enable(void)
 int FL_Disable(void)
 {
 	char buf[2];
+#ifdef CONFIG_CT07_TORCH
+	return ct07_torch_set(0);
+#endif
 
 /* ///////////////////// */
 	buf[0] = 10;
@@ -343,6 +355,11 @@ int FL_Init(void)
 {
 	int regVal0;
 	char buf[2];
+#ifdef CONFIG_CT07_TORCH
+	g_bLtVersion = 0;
+	ct07_torch_set(0);
+	return 0;
+#endif
 
 	buf[0] = 0xa;
 	buf[1] = 0x0;
