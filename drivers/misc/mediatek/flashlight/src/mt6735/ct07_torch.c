@@ -6,6 +6,10 @@
  *   /sys/class/flash_led/flash_led_class/device   0: off, 1: on
  *
  * Same path as the stock firmware's torch (its FlashlightJNI app wrote there).
+ *
+ * constant_flashlight calls ct07_torch_set() too, so the camera HAL (torch
+ * mode, Android's torch tile) lights the same LED. Like the stock FL_Enable,
+ * the flash pin (GPIO59) is held low and only the torch pin is driven.
  */
 #include <linux/device.h>
 #include <linux/kernel.h>
@@ -15,22 +19,33 @@
 #include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
 
+#include "ct07_torch.h"
+
 static struct pinctrl *ct07_torch_pinctrl;
-static struct pinctrl_state *ct07_torch_on, *ct07_torch_off;
+static struct pinctrl_state *ct07_torch_on, *ct07_torch_off, *ct07_flash_off;
 static DEFINE_MUTEX(ct07_torch_lock);
 static int ct07_torch_state;
+static bool ct07_torch_ready;
 
-static int ct07_torch_set(int on)
+/* Process context only: callers are sysfs, the flashlight ioctl and its timeout work. */
+int ct07_torch_set(int on)
 {
 	int ret;
 
 	mutex_lock(&ct07_torch_lock);
+	if (!ct07_torch_ready) {
+		mutex_unlock(&ct07_torch_lock);
+		return -ENODEV;
+	}
+	if (ct07_flash_off)
+		pinctrl_select_state(ct07_torch_pinctrl, ct07_flash_off);
 	ret = pinctrl_select_state(ct07_torch_pinctrl, on ? ct07_torch_on : ct07_torch_off);
 	if (!ret)
 		ct07_torch_state = on;
 	mutex_unlock(&ct07_torch_lock);
 	return ret;
 }
+EXPORT_SYMBOL(ct07_torch_set);
 
 static ssize_t device_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
@@ -65,6 +80,12 @@ static int ct07_torch_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "no torch_high/torch_low pin states\n");
 		return -ENODEV;
 	}
+	ct07_flash_off = pinctrl_lookup_state(ct07_torch_pinctrl, "flash_low");
+	if (IS_ERR(ct07_flash_off))
+		ct07_flash_off = NULL;
+	mutex_lock(&ct07_torch_lock);
+	ct07_torch_ready = true;
+	mutex_unlock(&ct07_torch_lock);
 	ct07_torch_set(0);
 
 	cls = class_create(THIS_MODULE, "flash_led");
