@@ -1141,6 +1141,25 @@ static void zram_reset_device(struct zram *zram, bool reset_capacity)
 	zcomp_destroy(zram->comp);
 	zram->max_comp_streams = 1;
 
+#ifdef CONFIG_ZSM
+	/*
+	 * The same-page trees link the entries of meta->table, which is freed
+	 * below; left as they are, the next write after the device is set up
+	 * again walks freed memory (insert_node_to_zram_tree oops). The trees
+	 * are global, so they can only be emptied when this is the only device.
+	 */
+	if (num_devices == 1) {
+		spin_lock(&zram_node_mutex);
+		root_zram_tree = RB_ROOT;
+		spin_unlock(&zram_node_mutex);
+		spin_lock(&zram_node4k_mutex);
+		root_zram_tree_4k = RB_ROOT;
+		spin_unlock(&zram_node4k_mutex);
+	} else {
+		pr_warn("[ZSM] reset with %u devices: same-page trees left as they are\n",
+				num_devices);
+	}
+#endif
 	zram_meta_free(zram->meta);
 	zram->meta = NULL;
 	/* Reset stats */
