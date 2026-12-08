@@ -151,7 +151,7 @@
 			reg = <0x00>;
 			enable-method = "spin-table";
 			cpu-release-addr = <0x00 0x40000200>;
-			clock-frequency = <0x4190ab00>;
+			clock-frequency = <0x4d7c6d00>;
 			linux,phandle = <0x0c>;
 			phandle = <0x0c>;
 		};
@@ -162,7 +162,7 @@
 			reg = <0x01>;
 			enable-method = "spin-table";
 			cpu-release-addr = <0x00 0x40000200>;
-			clock-frequency = <0x4190ab00>;
+			clock-frequency = <0x4d7c6d00>;
 			linux,phandle = <0x0d>;
 			phandle = <0x0d>;
 		};
@@ -173,7 +173,7 @@
 			reg = <0x02>;
 			enable-method = "spin-table";
 			cpu-release-addr = <0x00 0x40000200>;
-			clock-frequency = <0x4190ab00>;
+			clock-frequency = <0x4d7c6d00>;
 			linux,phandle = <0x0e>;
 			phandle = <0x0e>;
 		};
@@ -184,7 +184,7 @@
 			reg = <0x03>;
 			enable-method = "spin-table";
 			cpu-release-addr = <0x00 0x40000200>;
-			clock-frequency = <0x4190ab00>;
+			clock-frequency = <0x4d7c6d00>;
 			linux,phandle = <0x0f>;
 			phandle = <0x0f>;
 		};
