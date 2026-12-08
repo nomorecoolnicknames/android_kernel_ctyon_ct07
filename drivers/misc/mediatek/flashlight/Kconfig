@@ -10,3 +10,14 @@ config CUSTOM_KERNEL_FLASHLIGHT
           Kernel space cameara flashlight driver. You can use this driver
           choose cameara flashlight type.
 
+
+config CT07_TORCH
+	bool "Ctyon CT07 GPIO torch"
+	depends on MTK_FLASHLIGHT && OF
+	default n
+	help
+	  The Ctyon CT07 has no LM3642 flash chip: its LED hangs on the
+	  torch (GPIO21) and flash (GPIO59) pins of the "flashlight" node.
+	  Drive the LED through those pin states, both for the camera HAL
+	  (constant_flashlight) and for the stock sysfs node
+	  /sys/class/flash_led/flash_led_class/device.

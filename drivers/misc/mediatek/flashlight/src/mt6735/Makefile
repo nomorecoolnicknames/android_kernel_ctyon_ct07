@@ -3,6 +3,7 @@
 #
 
 obj-y				+= kd_flashlightlist.o
+obj-$(CONFIG_CT07_TORCH)	+= ct07_torch.o
 obj-y				+= strobe_main_sid2_part2.o
 obj-y				+= strobe_sub_sid2_part1.o
 obj-y				+= strobe_sub_sid2_part2.o
