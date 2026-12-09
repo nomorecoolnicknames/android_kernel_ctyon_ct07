@@ -33,6 +33,7 @@
 #include <linux/wait.h>
 #include <linux/kthread.h>
 #include <linux/mutex.h>
+#include <linux/compat.h>
 #include "disp_assert_layer.h"
 /* #include <linux/rtpm_prio.h> */
 
@@ -2102,14 +2103,117 @@ long mtk_disp_mgr_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 }
 
 #ifdef CONFIG_COMPAT
+/*
+ * 32-bit HWC on a 64-bit kernel: only disp_input_config and disp_output_config
+ * hold pointers, so only the ioctls carrying them change size (and number).
+ * They are rebuilt in the native layout on the user stack and passed on.
+ */
+#define CT07_IN_TAIL(s) (offsetof(s, yuv_range) + 4 - offsetof(s, src_direct_link))
+#define CT07_OUT_TAIL(s) (offsetof(s, frm_sequence) + 4 - offsetof(s, fmt))
+
+struct compat_disp_input_config {
+	compat_uint_t layer_id;
+	compat_uint_t layer_enable;
+	compat_uint_t buffer_source;
+	compat_uptr_t src_base_addr;
+	compat_uptr_t src_phy_addr;
+	compat_uint_t src_direct_link;	/* ... through yuv_range: 28 words, as native */
+	compat_uint_t tail[27];
+};
+
+struct compat_disp_output_config {
+	compat_uptr_t va;
+	compat_uptr_t pa;
+	compat_uint_t fmt;		/* ... through frm_sequence: 11 words, as native */
+	compat_uint_t tail[10];
+};
+
+struct compat_disp_session_input_config {
+	compat_uint_t setter;
+	compat_uint_t session_id;
+	compat_uint_t config_layer_num;
+	struct compat_disp_input_config config[8];
+};
+
+struct compat_disp_session_output_config {
+	compat_uint_t session_id;
+	struct compat_disp_output_config config;
+};
+
+#define COMPAT_DISP_IOCTL_SET_INPUT_BUFFER \
+	DISP_IOW(206, struct compat_disp_session_input_config)
+#define COMPAT_DISP_IOCTL_SET_OUTPUT_BUFFER \
+	DISP_IOW(207, struct compat_disp_session_output_config)
+
+static long _compat_ioctl_set_input_buffer(struct file *file, unsigned long arg)
+{
+	struct compat_disp_session_input_config *c;
+	disp_session_input_config *n, __user *un;
+	long ret = -EFAULT;
+	int i;
+
+	BUILD_BUG_ON(CT07_IN_TAIL(disp_input_config) != 4 * 28);
+	c = kmalloc(sizeof(*c), GFP_KERNEL);
+	n = kzalloc(sizeof(*n), GFP_KERNEL);
+	if (!c || !n) {
+		ret = -ENOMEM;
+		goto out;
+	}
+	if (copy_from_user(c, compat_ptr(arg), sizeof(*c)))
+		goto out;
+	n->setter = c->setter;
+	n->session_id = c->session_id;
+	n->config_layer_num = c->config_layer_num;
+	for (i = 0; i < 8; i++) {
+		struct compat_disp_input_config *ci = &c->config[i];
+		disp_input_config *ni = &n->config[i];
+
+		ni->layer_id = ci->layer_id;
+		ni->layer_enable = ci->layer_enable;
+		ni->buffer_source = ci->buffer_source;
+		ni->src_base_addr = compat_ptr(ci->src_base_addr);
+		ni->src_phy_addr = compat_ptr(ci->src_phy_addr);
+		memcpy(&ni->src_direct_link, &ci->src_direct_link,
+		       CT07_IN_TAIL(disp_input_config));
+	}
+	un = compat_alloc_user_space(sizeof(*n));
+	if (copy_to_user(un, n, sizeof(*n)))
+		goto out;
+	ret = mtk_disp_mgr_ioctl(file, DISP_IOCTL_SET_INPUT_BUFFER, (unsigned long)un);
+out:
+	kfree(c);
+	kfree(n);
+	return ret;
+}
+
+static long _compat_ioctl_set_output_buffer(struct file *file, unsigned long arg)
+{
+	struct compat_disp_session_output_config c;
+	disp_session_output_config n, __user *un;
+
+	BUILD_BUG_ON(CT07_OUT_TAIL(disp_output_config) != 4 * 11);
+	if (copy_from_user(&c, compat_ptr(arg), sizeof(c)))
+		return -EFAULT;
+	memset(&n, 0, sizeof(n));
+	n.session_id = c.session_id;
+	n.config.va = compat_ptr(c.config.va);
+	n.config.pa = compat_ptr(c.config.pa);
+	memcpy(&n.config.fmt, &c.config.fmt, CT07_OUT_TAIL(disp_output_config));
+	un = compat_alloc_user_space(sizeof(n));
+	if (copy_to_user(un, &n, sizeof(n)))
+		return -EFAULT;
+	return mtk_disp_mgr_ioctl(file, DISP_IOCTL_SET_OUTPUT_BUFFER, (unsigned long)un);
+}
+
 static long mtk_disp_mgr_compat_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
 	long ret = -ENOIOCTLCMD;
 
 	switch (cmd) {
-
-		/* add cases here for 32bit/64bit conversion */
-		/* ... */
+	case COMPAT_DISP_IOCTL_SET_INPUT_BUFFER:
+		return _compat_ioctl_set_input_buffer(file, arg);
+	case COMPAT_DISP_IOCTL_SET_OUTPUT_BUFFER:
+		return _compat_ioctl_set_output_buffer(file, arg);
 
 	default:
 		/* DISPERR("mtk_disp_mgr_compat_ioctl, file=0x%x, cmd=0x%x(%s), arg=0x%lx, "
