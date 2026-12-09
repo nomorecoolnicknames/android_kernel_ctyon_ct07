@@ -1511,7 +1511,9 @@ static long ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		if (IS_ERR(handle)) {
 			mutex_unlock(&client->lock);
 			ret = PTR_ERR(handle);
-			IONMSG("ION_IOC_FREE handle is invalid. handle = %d, ret = %d.\n", data.handle.handle, ret);
+			/* gralloc frees handle 0 for every imported buffer: not worth a line */
+			if (data.handle.handle)
+				IONMSG("ION_IOC_FREE handle is invalid. handle = %d, ret = %d.\n", data.handle.handle, ret);
 			return ret;
 		}
 		ion_free_nolock(client, handle);
