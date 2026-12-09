@@ -16,8 +16,14 @@
 #ifndef __CLKSOURCE_ARM_ARCH_TIMER_H
 #define __CLKSOURCE_ARM_ARCH_TIMER_H
 
-#include <linux/clocksource.h>
 #include <linux/types.h>
+
+/*
+ * Not <linux/clocksource.h>: on arm64 it pulls asm/io.h -> asm/pgtable.h ->
+ * linux/mm_types.h back in while linux/workqueue.h is still being parsed,
+ * leaving mm_struct::async_put_work with an incomplete type.
+ */
+struct timecounter;
 
 #define ARCH_TIMER_CTRL_ENABLE		(1 << 0)
 #define ARCH_TIMER_CTRL_IT_MASK		(1 << 1)

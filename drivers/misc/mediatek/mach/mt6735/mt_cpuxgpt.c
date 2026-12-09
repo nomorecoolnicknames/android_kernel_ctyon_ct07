@@ -1,3 +1,4 @@
+#include <linux/clocksource.h>
 #include <linux/init.h>
 #include <linux/irq.h>
 #include <linux/interrupt.h>
