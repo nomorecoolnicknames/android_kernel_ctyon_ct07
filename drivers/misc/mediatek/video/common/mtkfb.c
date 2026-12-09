@@ -62,6 +62,9 @@
 #include "disp_dts_gpio.h" /* set gpio via DTS */
 #endif
 #include "disp_helper.h"
+#ifndef dmac_unmap_area
+#define dmac_unmap_area __dma_unmap_area
+#endif
 
 /*
  * CT07: the panel (NV3029G, 240x320) hangs off SPI, not DSI. The stock
