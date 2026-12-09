@@ -777,7 +777,8 @@ long compat_ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 
 		ret =  filp->f_op->unlocked_ioctl(filp, ION_IOC_FREE,
 							(unsigned long)data);
-		if (ret)
+		/* -EINVAL (bad handle) is already reported by ion_ioctl() */
+		if (ret && ret != -EINVAL)
 			IONMSG("COMPAT_ION_IOC_FREE unlocked_ioctl fail! ret = %ld.\n", ret);
 
 		return ret;
