@@ -4008,6 +4008,14 @@ do_sched_setscheduler(pid_t pid, int policy, struct sched_param __user *param)
 		return -EINVAL;
 	if (copy_from_user(&lparam, param, sizeof(struct sched_param)))
 		return -EFAULT;
+	/*
+	 * MediaTek userspace blobs (the camera HAL's MDP-n threads) ask for RT
+	 * priorities as REG_RT_PRIO(x) = x | 0x10000000, the "allowed RT" mark of
+	 * MTK's RT monitor. This kernel has no RT monitor, so the mark made every
+	 * such call fail with -EINVAL (and a warning, ~1.5 times a second, even
+	 * after the camera was closed). Drop the mark and honour the priority.
+	 */
+	lparam.sched_priority &= ~0x10000000;
 
 	rcu_read_lock();
 	retval = -ESRCH;
