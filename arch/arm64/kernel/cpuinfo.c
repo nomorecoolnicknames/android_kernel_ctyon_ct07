@@ -14,6 +14,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
+#include <linux/clocksource.h>
 #include <asm/arch_timer.h>
 #include <asm/cachetype.h>
 #include <asm/cpu.h>
