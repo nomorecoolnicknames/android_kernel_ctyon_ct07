@@ -657,7 +657,16 @@ static void __init *remap_lowmem(phys_addr_t start, phys_addr_t size)
 	page_start = start - offset_in_page(start);
 	page_count = DIV_ROUND_UP(size + offset_in_page(start), PAGE_SIZE);
 
+#ifdef CONFIG_ARM64
+	/*
+	 * pgprot_noncached() is Device-nGnRnE on arm64, where the memcpy()
+	 * and console writes into this buffer fault on unaligned or paired
+	 * accesses. Normal non-cacheable keeps it coherent with LK/preloader.
+	 */
+	prot = pgprot_writecombine(PAGE_KERNEL);
+#else
 	prot = pgprot_noncached(PAGE_KERNEL);
+#endif
 
 	pages = kmalloc_array(page_count, sizeof(struct page *), GFP_KERNEL);
 	if (!pages) {
