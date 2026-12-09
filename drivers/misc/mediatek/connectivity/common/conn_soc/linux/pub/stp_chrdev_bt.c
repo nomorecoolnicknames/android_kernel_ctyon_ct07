@@ -23,6 +23,7 @@
 #include <asm/uaccess.h>
 #include <linux/fcntl.h>
 #include <linux/poll.h>
+#include <linux/uio.h>
 #include <linux/time.h>
 #include <linux/delay.h>
 #if WMT_CREATE_NODE_DYNAMIC
@@ -219,6 +220,51 @@ OUT:
 	return retval;
 }
 
+/*
+ * writev(): one STP packet for the whole vector. The AOSP H4 HCI code
+ * writes the packet type and the packet as two iovecs; through .write
+ * alone they become two STP packets and the CONSYS firmware asserts on the
+ * one-byte "packet".
+ */
+ssize_t BT_write_iter(struct kiocb *iocb, struct iov_iter *from)
+{
+	INT32 retval;
+	INT32 written;
+	size_t count = iov_iter_count(from);
+
+	down(&wr_mtx);
+
+	if (rstflag) {
+		retval = rstflag == 1 ? -88 : -99;	/* reset start / end, as BT_write */
+		goto OUT;
+	}
+	if (count == 0) {
+		retval = -EFAULT;
+		BT_ERR_FUNC("Packet length %zd is not allowed, retval = %d\n", count, retval);
+		goto OUT;
+	}
+	if (count > BT_BUFFER_SIZE) {
+		count = BT_BUFFER_SIZE;
+		BT_ERR_FUNC("%s: count > BT_BUFFER_SIZE\n", __func__);
+	}
+	if (copy_from_iter(&o_buf[0], count, from) != count) {
+		retval = -EFAULT;
+		goto OUT;
+	}
+	written = mtk_wcn_stp_send_data(&o_buf[0], count, BT_TASK_INDX);
+	if (0 == written) {
+		retval = -ENOSPC;
+		BT_ERR_FUNC("Packet length %zd, sent length %d, retval = %d\n",
+			    count, written, retval);
+	} else {
+		retval = written;
+	}
+
+OUT:
+	up(&wr_mtx);
+	return retval;
+}
+
 ssize_t BT_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos)
 {
 	static int chip_reset_count;
@@ -391,6 +437,7 @@ const struct file_operations BT_fops = {
 	.release = BT_close,
 	.read = BT_read,
 	.write = BT_write,
+	.write_iter = BT_write_iter,
 /* .ioctl = BT_ioctl, */
 	.unlocked_ioctl = BT_unlocked_ioctl,
 	.compat_ioctl = BT_compat_ioctl,
