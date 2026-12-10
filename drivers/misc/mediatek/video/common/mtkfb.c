@@ -2495,6 +2495,12 @@ int _parse_tag_videolfb(void)
 			lcd_fps = videolfb_tag->fps;
 			if (0 == lcd_fps)
 				lcd_fps = 6000;
+			/*
+			 * CT07: LK reports the vsync of its own DSI timing
+			 * (51.7 Hz); ct07_dsi_retime() below switches to the
+			 * kernel LCM timing, 60 Hz.
+			 */
+			lcd_fps = 6000;
 
 			islcmconnected = videolfb_tag->islcmfound;
 			vramsize = videolfb_tag->vram;
@@ -2572,6 +2578,20 @@ static int update_test_kthread(void *data)
 	return 0;
 }
 #endif
+
+/*
+ * CT07: the panel is on SPI and DSI only runs idle, but the DSI frame rate is
+ * the vsync SurfaceFlinger draws to. The kernel keeps LK's DSI setup at boot
+ * (51.7 Hz) and applies the LCM driver's timing (60 Hz) only on a resume, so
+ * blank and unblank once, before anything draws.
+ */
+static void ct07_dsi_retime(struct work_struct *work)
+{
+	mtkfb_blank_suspend();
+	mtkfb_blank_resume();
+	pr_info("[CT07] display re-timed to the kernel LCM settings\n");
+}
+static DECLARE_DELAYED_WORK(ct07_dsi_retime_work, ct07_dsi_retime);
 
 static int mtkfb_probe(struct device *dev)
 {
@@ -2751,6 +2771,7 @@ static int mtkfb_probe(struct device *dev)
 	ion_drv_create_FB_heap(mtkfb_get_fb_base(), mtkfb_get_fb_size() - DAL_GetLayerSize());
 	fbdev->state = MTKFB_ACTIVE;
 	ct07_spicap_start();
+	schedule_delayed_work(&ct07_dsi_retime_work, msecs_to_jiffies(300));
 
 #ifdef FPGA_DEBUG_PAN
 #if 0
