@@ -13,6 +13,11 @@
  *  - the hotplug strategy keeps boost_cores cores online for core_boost_ms
  *    after the last key, then the previous minimum is restored.
  *
+ * All four cores, for 3 s: UI thread, RenderThread, SurfaceFlinger and the
+ * HWC/SPI threads run at once, and with two cores the app waits for its
+ * buffer (Settings D-pad scroll: frame p50 34 ms with 2 cores, 11 ms with 3,
+ * 7.7 ms with 4).
+ *
  * Tunables: /sys/module/ct07_input_boost/parameters/
  * (enabled, cpu_boost_ms, core_boost_ms, boost_cores).
  */
@@ -37,10 +42,10 @@ module_param(enabled, bool, 0644);
 static unsigned int cpu_boost_ms = 300;
 module_param(cpu_boost_ms, uint, 0644);
 
-static unsigned int core_boost_ms = 1000;
+static unsigned int core_boost_ms = 3000;
 module_param(core_boost_ms, uint, 0644);
 
-static unsigned int boost_cores = 2;
+static unsigned int boost_cores = 4;
 module_param(boost_cores, uint, 0644);
 
 static DEFINE_MUTEX(boost_lock);
