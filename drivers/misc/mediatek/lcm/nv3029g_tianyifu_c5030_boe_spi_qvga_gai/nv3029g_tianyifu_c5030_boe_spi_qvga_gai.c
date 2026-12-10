@@ -151,8 +151,14 @@ static void lcm_get_params(LCM_PARAMS *params)
 	params->dsi.horizontal_backporch = 0x28;
 	params->dsi.horizontal_frontporch = 0x54;
 	params->dsi.horizontal_active_pixel = FRAME_WIDTH;
-	params->dsi.PLL_CLOCK = 0x5a;
-	params->dsi.dsi_clock = 0x5a;
+	/*
+	 * CT07: the panel is fed over SPI (ct07_lcm_spi.c); DSI only runs
+	 * idle and its frame timing is the display vsync SurfaceFlinger
+	 * draws to. 90 MHz gave 51.7 Hz; vsync scales with this clock, so
+	 * 105 MHz gives ~60 Hz.
+	 */
+	params->dsi.PLL_CLOCK = 105;
+	params->dsi.dsi_clock = 105;
 	params->dsi.lcm_esd_check_table[0].cmd = 0x0a;
 	params->dsi.lcm_esd_check_table[0].count = 1;
 	params->dsi.lcm_esd_check_table[0].para_list[0] = 0x9c;

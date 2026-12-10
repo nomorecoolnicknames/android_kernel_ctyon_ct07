@@ -54,7 +54,7 @@ static DEFINE_MUTEX(ct07_lcm_spi_seq_lock);
  * here.
  *
  * spi_pll_mhz: 0 = stock (syspll3_d2, MSDCPLL back at 800 MHz);
- * 800..1300 = MSDCPLL output in MHz, SPI from msdcpll_d8, so
+ * 800..1500 = MSDCPLL output in MHz, SPI from msdcpll_d8, so
  * SCK = spi_pll_mhz / 16 (1092 -> 68.25 MHz, 1200 -> 75 MHz).
  */
 #define CT07_MSDCPLL_STOCK_MHZ 800
@@ -85,7 +85,7 @@ static int ct07_spi_pll_set(const char *val, const struct kernel_param *kp)
 	ret = kstrtoint(val, 0, &mhz);
 	if (ret)
 		return ret;
-	if (mhz && (mhz < 800 || mhz > 1300))
+	if (mhz && (mhz < 800 || mhz > 1500))
 		return -EINVAL;
 	mux = __clk_lookup("spi_sel");
 	stock = __clk_lookup("syspll3_d2");
