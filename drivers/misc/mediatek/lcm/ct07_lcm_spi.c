@@ -45,17 +45,9 @@ static DEFINE_MUTEX(ct07_lcm_spi_lock);
  */
 static DEFINE_MUTEX(ct07_lcm_spi_seq_lock);
 /*
- * Panel SPI clock. SCK is half the SPI source clock (the divider is already
- * at its minimum), and the stock source, syspll3_d2 (109.2 MHz, SCK
- * 54.6 MHz), is the fastest MUX_SPI offers among the fixed PLLs.
- * MUX_SPI can also take msdcpll_d8, and MSDCPLL can be retuned once nothing
- * else runs from it: the eMMC and SD hosts are moved to univpll_d3 and
- * syspll2_d2 (device tree clk_src), and the unused SDIO host muxes are moved
- * here.
- *
- * spi_pll_mhz: 0 = stock (syspll3_d2, MSDCPLL back at 800 MHz);
- * 800..1500 = MSDCPLL output in MHz, SPI from msdcpll_d8, so
- * SCK = spi_pll_mhz / 16 (1092 -> 68.25 MHz, 1200 -> 75 MHz).
+ * spi_pll_mhz: 0 = stock SPI clock (syspll3_d2, SCK 54.6 MHz).
+ * 800..1500 = retune MSDCPLL to that many MHz and run SPI from msdcpll_d8,
+ * SCK = spi_pll_mhz / 16. Needs eMMC/SD off MSDCPLL (see msdc clk_src in dts).
  */
 #define CT07_MSDCPLL_STOCK_MHZ 800
 static int ct07_spi_pll_mhz;

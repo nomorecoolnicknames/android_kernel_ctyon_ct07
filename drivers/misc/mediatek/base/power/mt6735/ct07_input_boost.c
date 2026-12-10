@@ -1,25 +1,8 @@
 /*
- * Key-press input boost for the Ctyon CT07.
- *
- * MediaTek's stock boosts react only to the touch screen (BTN_TOUCH) and
- * expect PerfService in userspace; LineageOS has neither, and the CT07 is
- * a keypad phone. Without a boost, a key press that starts a scroll or an
- * app launch is handled on one core near the bottom of the frequency table
- * until the interactive governor and the hotplug strategy notice the load,
- * tens of milliseconds later.
- *
- * On a key press or autorepeat:
- *  - the interactive governor is pulsed to hispeed_freq for cpu_boost_ms;
- *  - the hotplug strategy keeps boost_cores cores online for core_boost_ms
- *    after the last key, then the previous minimum is restored.
- *
- * All four cores, for 3 s: UI thread, RenderThread, SurfaceFlinger and the
- * HWC/SPI threads run at once, and with two cores the app waits for its
- * buffer (Settings D-pad scroll: frame p50 34 ms with 2 cores, 11 ms with 3,
- * 7.7 ms with 4).
- *
- * Tunables: /sys/module/ct07_input_boost/parameters/
- * (enabled, cpu_boost_ms, core_boost_ms, boost_cores).
+ * Key-press boost for the CT07 (the stock MTK boosts only react to touch).
+ * On a key press: interactive governor to hispeed_freq for cpu_boost_ms,
+ * and boost_cores cores kept online until core_boost_ms after the last key.
+ * Fewer than 4 cores make the UI wait for RenderThread and its buffer.
  */
 
 #define pr_fmt(fmt) "ct07_input_boost: " fmt

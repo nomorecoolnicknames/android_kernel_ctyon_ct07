@@ -2495,11 +2495,7 @@ int _parse_tag_videolfb(void)
 			lcd_fps = videolfb_tag->fps;
 			if (0 == lcd_fps)
 				lcd_fps = 6000;
-			/*
-			 * CT07: LK reports the vsync of its own DSI timing
-			 * (51.7 Hz); ct07_dsi_retime() below switches to the
-			 * kernel LCM timing, 60 Hz.
-			 */
+			/* CT07: 60 Hz after ct07_dsi_retime(), not LK's 51.7 */
 			lcd_fps = 6000;
 
 			islcmconnected = videolfb_tag->islcmfound;
@@ -2580,10 +2576,8 @@ static int update_test_kthread(void *data)
 #endif
 
 /*
- * CT07: the panel is on SPI and DSI only runs idle, but the DSI frame rate is
- * the vsync SurfaceFlinger draws to. The kernel keeps LK's DSI setup at boot
- * (51.7 Hz) and applies the LCM driver's timing (60 Hz) only on a resume, so
- * blank and unblank once, before anything draws.
+ * CT07: LK's DSI timing (51.7 Hz) stays until a resume, so blank/unblank
+ * once at boot to get the LCM driver's 60 Hz.
  */
 static void ct07_dsi_retime(struct work_struct *work)
 {
