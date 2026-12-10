@@ -1,5 +1,7 @@
 #include <linux/delay.h>
 #include <linux/err.h>
+#include <linux/clk.h>
+#include <linux/clk-provider.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -14,6 +16,8 @@
 #include <linux/workqueue.h>
 
 #include <mt_spi.h>
+#include <mach/mt_freqhopping.h>
+#include <mt_freqhopping_drv.h>
 
 #include "ct07_lcm_spi.h"
 
@@ -40,6 +44,93 @@ static DEFINE_MUTEX(ct07_lcm_spi_lock);
  * round. ct07_lcm_spi_lock only covers single transfers.
  */
 static DEFINE_MUTEX(ct07_lcm_spi_seq_lock);
+/*
+ * Panel SPI clock. SCK is half the SPI source clock (the divider is already
+ * at its minimum), and the stock source, syspll3_d2 (109.2 MHz, SCK
+ * 54.6 MHz), is the fastest MUX_SPI offers among the fixed PLLs.
+ * MUX_SPI can also take msdcpll_d8, and MSDCPLL can be retuned once nothing
+ * else runs from it: the eMMC and SD hosts are moved to univpll_d3 and
+ * syspll2_d2 (device tree clk_src), and the unused SDIO host muxes are moved
+ * here.
+ *
+ * spi_pll_mhz: 0 = stock (syspll3_d2, MSDCPLL back at 800 MHz);
+ * 800..1300 = MSDCPLL output in MHz, SPI from msdcpll_d8, so
+ * SCK = spi_pll_mhz / 16 (1092 -> 68.25 MHz, 1200 -> 75 MHz).
+ */
+#define CT07_MSDCPLL_STOCK_MHZ 800
+static int ct07_spi_pll_mhz;
+
+static bool ct07_on_msdcpll(const char *mux)
+{
+	struct clk *c = __clk_lookup(mux), *p = c ? clk_get_parent(c) : NULL;
+
+	return p && !strncmp(__clk_get_name(p), "msdcpll", 7);
+}
+
+/* MSDCPLL: VCO = 26 MHz * dds / 2^14, output = VCO / 2 (postdiv) */
+static void ct07_msdcpll_set(int mhz)
+{
+	struct freqhopping_ioctl fh = { .pll_id = FH_MSDC_PLLID };
+
+	fh.ssc_setting.dds = (u32)div_u64((u64)mhz * 2 << 14, 26);
+	mt_freqhopping_devctl(FH_DCTL_CMD_DVFS_SSC_DISABLE, &fh);
+}
+
+static int ct07_spi_pll_set(const char *val, const struct kernel_param *kp)
+{
+	static const char * const idle_hosts[] = { "msdc30_2_sel", "msdc30_3_sel" };
+	struct clk *mux, *stock, *pll, *idle;
+	int mhz, ret, i;
+
+	ret = kstrtoint(val, 0, &mhz);
+	if (ret)
+		return ret;
+	if (mhz && (mhz < 800 || mhz > 1300))
+		return -EINVAL;
+	mux = __clk_lookup("spi_sel");
+	stock = __clk_lookup("syspll3_d2");
+	pll = __clk_lookup("msdcpll_d8");
+	idle = __clk_lookup("syspll2_d2");
+	if (!mux || !stock || !pll || !idle)
+		return -ENODEV;
+	if (mhz && (ct07_on_msdcpll("msdc30_0_sel") || ct07_on_msdcpll("msdc30_1_sel") ||
+		    ct07_on_msdcpll("vdec_sel") || ct07_on_msdcpll("camtg_sel"))) {
+		pr_err("[CT07_LCM_SPI] something else still runs from MSDCPLL\n");
+		return -EBUSY;
+	}
+
+	mutex_lock(&ct07_lcm_spi_seq_lock);
+	mutex_lock(&ct07_lcm_spi_lock);
+	if (mhz) {
+		for (i = 0; i < ARRAY_SIZE(idle_hosts); i++)
+			if (ct07_on_msdcpll(idle_hosts[i]))
+				clk_set_parent(__clk_lookup(idle_hosts[i]), idle);
+		/* off MSDCPLL while it hops, then onto it */
+		ret = clk_set_parent(mux, stock);
+		if (!ret) {
+			ct07_msdcpll_set(mhz);
+			ret = clk_set_parent(mux, pll);
+		}
+	} else {
+		ret = clk_set_parent(mux, stock);
+		if (!ret && ct07_spi_pll_mhz)
+			ct07_msdcpll_set(CT07_MSDCPLL_STOCK_MHZ);
+	}
+	if (!ret)
+		ct07_spi_pll_mhz = mhz;
+	mutex_unlock(&ct07_lcm_spi_lock);
+	mutex_unlock(&ct07_lcm_spi_seq_lock);
+	pr_notice("[CT07_LCM_SPI] spi_pll_mhz %d (SCK %d kHz): %d\n", mhz,
+		  mhz ? mhz * 1000 / 16 : 54600, ret);
+	return ret;
+}
+
+static const struct kernel_param_ops ct07_spi_pll_ops = {
+	.set = ct07_spi_pll_set,
+	.get = param_get_int,
+};
+module_param_cb(spi_pll_mhz, &ct07_spi_pll_ops, &ct07_spi_pll_mhz, 0644);
+
 /* bumped after every panel (re)initialisation: its GRAM content is unknown then */
 unsigned int ct07_lcm_spi_epoch;
 EXPORT_SYMBOL_GPL(ct07_lcm_spi_epoch);

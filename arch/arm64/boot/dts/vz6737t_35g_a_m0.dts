@@ -53,7 +53,8 @@
 			status = "okay";
 			clocks = <0x02 0x0e 0x03 0x0d 0x03 0x29 0x03 0x2b 0x03 0x2c>;
 			clock-names = "MSDC0-CLOCK\0MSDC0_PLL_SEL\0MSDC0_PLL_800M\0MSDC0_PLL_400M\0MSDC0_PLL_200M";
-			clk_src = [02];
+			/* CT07: univpll_d3 (416 MHz, eMMC at 52 MHz): MSDCPLL is left to the panel SPI */
+			clk_src = [07];
 			bus-width = <0x08>;
 			max-frequency = <0xbebc200>;
 			cap-mmc-highspeed;
@@ -74,7 +75,8 @@
 			status = "okay";
 			clocks = <0x02 0x0f>;
 			clock-names = "MSDC1-CLOCK";
-			clk_src = [02];
+			/* CT07: syspll2_d2 (182 MHz), off MSDCPLL */
+			clk_src = [03];
 			bus-width = <0x04>;
 			max-frequency = <0xbebc200>;
 			msdc-sys-suspend;

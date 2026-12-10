@@ -42,6 +42,8 @@
 #ifndef CONFIG_MTK_LEGACY
 #include <linux/regulator/consumer.h>
 #endif
+#include <linux/clk.h>
+#include <linux/clk-provider.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/of_irq.h>
@@ -2220,28 +2222,69 @@ static void msdc_select_clksrc(struct msdc_host *host, int clksrc)
 	clkmux_sel(MT_MUX_MSDC30_0 - host->id, clksrc, name);
 #else
 	if (host->id != 0) {
-		pr_err("NOT Support msdc%d switch pll souce[%s]%d\n",
-			host->id, __func__, __LINE__);
-		return;
-	}
+		/*
+		 * CT07: the SD slot (msdc1) by default runs from msdcpll_d4;
+		 * let it move off MSDCPLL so that PLL can be retuned for the
+		 * panel's SPI clock. Only sources from fixed PLLs.
+		 */
+		static const char * const msdc30_src[] = {
+			[MSDC30_CLKSRC_208MHZ] = "univpll2_d2",
+			[MSDC30_CLKSRC_200MHZ] = "msdcpll_d4",
+			[MSDC30_CLKSRC_182MHZ] = "syspll2_d2",
+		};
+		char mux_name[16];
+		struct clk *mux;
+
+		snprintf(mux_name, sizeof(mux_name), "msdc30_%d_sel", host->id);
+		mux = __clk_lookup(mux_name);
+		clk = (clksrc < ARRAY_SIZE(msdc30_src) && msdc30_src[clksrc]) ?
+			__clk_lookup(msdc30_src[clksrc]) : NULL;
+		if (!mux || !clk) {
+			pr_err("NOT Support msdc%d switch pll souce[%s]%d\n",
+				host->id, __func__, __LINE__);
+			return;
+		}
+		ret = clk_set_parent(mux, clk);
+		if (ret) {
+			pr_err("XXX MSDC%d switch clk source ERROR...[%s]%d\n",
+				host->id, __func__, __LINE__);
+			return;
+		}
+	} else {
 	if (clksrc == MSDC50_CLKSRC_800MHZ)
 		clk = g_msdc0_pll_800m;
 	else if (clksrc == MSDC50_CLKSRC_400MHZ)
 		clk = g_msdc0_pll_400m;
 	else if (clksrc == MSDC50_CLKSRC_200MHZ)
 		clk = g_msdc0_pll_200m;
-	else {
+	else if (clksrc == MSDC50_CLKSRC_416MHZ)
+		/* CT07: univpll_d3, keeps the eMMC off MSDCPLL (52 MHz = 416 / 8) */
+		clk = __clk_lookup("univpll_d3");
+	else
+		clk = NULL;
+	if (IS_ERR_OR_NULL(clk)) {
 		pr_err("NOT Support msdc%d switch pll souce[%s]%d\n",
 			host->id, __func__, __LINE__);
 		return;
 	}
 
+	/* CT07: at probe this runs before msdc_get_ccf_clk_pointer() */
+	if (IS_ERR_OR_NULL(g_msdc0_pll_sel))
+		g_msdc0_pll_sel = __clk_lookup("msdc30_0_sel");
+	if (!g_msdc0_pll_sel) {
+		pr_err("XXX MSDC%d no clock mux [%s]%d\n", host->id, __func__, __LINE__);
+		return;
+	}
 	clk_enable(g_msdc0_pll_sel);
 	ret = clk_set_parent(g_msdc0_pll_sel, clk);
-	if (ret)
+	if (ret) {
 		pr_err("XXX MSDC%d switch clk source ERROR...[%s]%d\n",
 			host->id, __func__, __LINE__);
+		clk_disable(g_msdc0_pll_sel);
+		return;
+	}
 	clk_disable(g_msdc0_pll_sel);
+	}
 #endif
 #endif
 
@@ -9093,6 +9136,15 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	host->mclk = 0;
 	/* hclk: clock of clock source to msdc controller */
 	host->hclk = hclks[host->hw->clk_src];
+#if !defined(FPGA_PLATFORM) && !defined(CONFIG_MTK_CLKMGR)
+	/*
+	 * CT07: the mux keeps whatever source the bootloader left (msdcpll_d2
+	 * for the eMMC, msdcpll_d4 for SD), which may not be the clk_src the
+	 * device tree asks for: apply it, so hclk matches the hardware.
+	 */
+	if (pdev->id == 0 || pdev->id == 1)
+		msdc_select_clksrc(host, host->hw->clk_src);
+#endif
 	/* sclk: the really clock after divition */
 	host->sclk = 0;
 	host->pm_state = PMSG_RESUME;
