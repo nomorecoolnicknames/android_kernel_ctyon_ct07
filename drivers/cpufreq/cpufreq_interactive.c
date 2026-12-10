@@ -631,6 +631,29 @@ static void cpufreq_interactive_boost(struct cpufreq_interactive_tunables *tunab
 		wake_up_process(speedchange_task);
 }
 
+/*
+ * Boost from an in-kernel input handler: hold hispeed_freq for duration_us
+ * from now, like a write to boostpulse, but without a trip through sysfs.
+ */
+void cpufreq_interactive_input_boost(unsigned int duration_us)
+{
+	struct cpufreq_interactive_tunables *tunables;
+	u64 endtime;
+
+	mutex_lock(&gov_lock);
+	tunables = common_tunables;
+	if (tunables) {
+		endtime = ktime_to_us(ktime_get()) + duration_us;
+		if (endtime > tunables->boostpulse_endtime)
+			tunables->boostpulse_endtime = endtime;
+		trace_cpufreq_interactive_boost("input");
+		if (!tunables->boosted)
+			cpufreq_interactive_boost(tunables);
+	}
+	mutex_unlock(&gov_lock);
+}
+EXPORT_SYMBOL_GPL(cpufreq_interactive_input_boost);
+
 static int cpufreq_interactive_notifier(
 	struct notifier_block *nb, unsigned long val, void *data)
 {
