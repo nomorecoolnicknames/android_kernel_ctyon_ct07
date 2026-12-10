@@ -511,7 +511,11 @@ static void _mt_gpufreq_input_event(struct input_handle *handle, unsigned int ty
 		return;
 	}
 
-	if ((type == EV_KEY) && (code == BTN_TOUCH) && (value == 1)
+	/*
+	 * Any key press, not only BTN_TOUCH: the CT07 is driven from its
+	 * keypad, and a key press starts a scroll or a window animation.
+	 */
+	if ((type == EV_KEY) && (value == 1)
 		&& (mt_gpufreq_input_boost_state == 1)) {
 		gpufreq_dbg("@%s: accept.\n", __func__);
 
@@ -2762,9 +2766,9 @@ static ssize_t mt_gpufreq_fixed_freq_proc_write(struct file *file, const char __
 static int mt_gpufreq_input_boost_proc_show(struct seq_file *m, void *v)
 {
 	if (mt_gpufreq_input_boost_state == 1)
-		seq_puts(m, "gpufreq debug enabled\n");
+		seq_puts(m, "gpufreq input boost enabled\n");
 	else
-		seq_puts(m, "gpufreq debug disabled\n");
+		seq_puts(m, "gpufreq input boost disabled\n");
 
 	return 0;
 }

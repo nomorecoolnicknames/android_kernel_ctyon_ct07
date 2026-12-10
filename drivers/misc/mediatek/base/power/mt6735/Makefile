@@ -62,3 +62,4 @@ obj-y += mt_hotplug_strategy_procfs.o
 obj-y += mt_hotplug_strategy_cpu.o
 obj-y += mt_hotplug_strategy_api.o
 obj-y += mt_hotplug_strategy_algo.o
+obj-$(CONFIG_CPU_FREQ_GOV_INTERACTIVE) += ct07_input_boost.o
