@@ -2222,11 +2222,7 @@ static void msdc_select_clksrc(struct msdc_host *host, int clksrc)
 	clkmux_sel(MT_MUX_MSDC30_0 - host->id, clksrc, name);
 #else
 	if (host->id != 0) {
-		/*
-		 * CT07: the SD slot (msdc1) by default runs from msdcpll_d4;
-		 * let it move off MSDCPLL so that PLL can be retuned for the
-		 * panel's SPI clock. Only sources from fixed PLLs.
-		 */
+		/* CT07: fixed-PLL sources so SD can leave MSDCPLL */
 		static const char * const msdc30_src[] = {
 			[MSDC30_CLKSRC_208MHZ] = "univpll2_d2",
 			[MSDC30_CLKSRC_200MHZ] = "msdcpll_d4",
@@ -9137,11 +9133,7 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	/* hclk: clock of clock source to msdc controller */
 	host->hclk = hclks[host->hw->clk_src];
 #if !defined(FPGA_PLATFORM) && !defined(CONFIG_MTK_CLKMGR)
-	/*
-	 * CT07: the mux keeps whatever source the bootloader left (msdcpll_d2
-	 * for the eMMC, msdcpll_d4 for SD), which may not be the clk_src the
-	 * device tree asks for: apply it, so hclk matches the hardware.
-	 */
+	/* CT07: apply the dts clk_src, the mux still has the bootloader's */
 	if (pdev->id == 0 || pdev->id == 1)
 		msdc_select_clksrc(host, host->hw->clk_src);
 #endif
