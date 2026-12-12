@@ -2498,6 +2498,37 @@ static PMU_STATUS mt_battery_CheckCallState(void)
 }
 #endif
 
+/*
+ * Charge limit for phones that live on a charger: chglim=N on the command
+ * line (or /sys/module/kernel/parameters/chglim) stops charging at N% UI SOC
+ * and resumes at N-5%. 0 disables it. The battery has no working NTC, so
+ * this is the only thing keeping a docked phone off 100%.
+ */
+static int chglim;
+core_param(chglim, chglim, int, 0644);
+static kal_bool chglim_hold;
+
+static kal_bool mt_battery_charge_limit_hold(void)
+{
+	kal_bool hold = chglim_hold;
+
+	if (chglim <= 0 || chglim >= 100)
+		hold = KAL_FALSE;
+	else if (BMT_status.UI_SOC >= chglim)
+		hold = KAL_TRUE;
+	else if (BMT_status.UI_SOC <= chglim - 5)
+		hold = KAL_FALSE;
+
+	if (hold != chglim_hold) {
+		battery_log(BAT_LOG_CRTI, "[BATTERY] charge limit %d%%: %s at %d%%\n",
+			    chglim, hold ? "hold" : "resume", BMT_status.UI_SOC);
+		if (!hold)
+			BMT_status.bat_charging_state = CHR_PRE;
+		chglim_hold = hold;
+	}
+	return hold;
+}
+
 static void mt_battery_CheckBatteryStatus(void)
 {
 	battery_log(BAT_LOG_FULL, "[mt_battery_CheckBatteryStatus] cmd_discharging=(%d)\n",
@@ -2513,6 +2544,10 @@ static void mt_battery_CheckBatteryStatus(void)
 		BMT_status.bat_charging_state = CHR_PRE;
 		battery_charging_control(CHARGING_CMD_SET_ERROR_STATE, &cmd_discharging);
 		cmd_discharging = -1;
+	}
+	if (mt_battery_charge_limit_hold()) {
+		BMT_status.bat_charging_state = CHR_ERROR;
+		return;
 	}
 	if (mt_battery_CheckBatteryTemp() != PMU_STATUS_OK) {
 		BMT_status.bat_charging_state = CHR_ERROR;
