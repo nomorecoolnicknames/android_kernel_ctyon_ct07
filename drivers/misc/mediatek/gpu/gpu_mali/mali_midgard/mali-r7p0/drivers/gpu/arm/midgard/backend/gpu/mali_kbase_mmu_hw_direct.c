@@ -233,6 +233,12 @@ void kbase_mmu_hw_configure(struct kbase_device *kbdev, struct kbase_as *as,
 #endif
 
 	write_cmd(kbdev, as->number, AS_COMMAND_UPDATE, kctx);
+
+	/* The AS may have served another context with other page tables at the
+	 * same addresses: drop the cached translations before any job runs. */
+	kbase_mmu_hw_do_operation(kbdev, as, kctx, 0, 0xFFFFFFFFu,
+			kbase_hw_has_issue(kbdev, BASE_HW_ISSUE_6367) ?
+			AS_COMMAND_FLUSH : AS_COMMAND_FLUSH_MEM, 0);
 }
 
 int kbase_mmu_hw_do_operation(struct kbase_device *kbdev, struct kbase_as *as,
