@@ -18,8 +18,11 @@
 /* #define DEBUG */
 /* #define VERBOSE_DEBUG */
 
+#include <linux/aio.h>
 #include <linux/blkdev.h>
+#include <linux/mmu_context.h>
 #include <linux/pagemap.h>
+#include <linux/poll.h>
 #include <linux/export.h>
 #include <linux/hid.h>
 #include <asm/unaligned.h>
@@ -332,6 +335,23 @@ struct ffs_epfile {
 	unsigned char			isoc;	/* P: ffs->eps_lock */
 
 	unsigned char			_pad;
+};
+
+struct ffs_io_data {
+	bool aio;
+	bool read;
+
+	struct kiocb *kiocb;
+	const struct iovec *iovec;
+	unsigned long nr_segs;
+	char __user *buf;
+	size_t len;
+
+	struct mm_struct *mm;
+	struct work_struct work;
+
+	struct usb_ep *ep;
+	struct usb_request *req;
 };
 
 static int  __must_check ffs_epfiles_create(struct ffs_data *ffs);
@@ -733,6 +753,47 @@ static long ffs_ep0_ioctl(struct file *file, unsigned code, unsigned long value)
 	return ret;
 }
 
+static unsigned int ffs_ep0_poll(struct file *file, poll_table *wait)
+{
+	struct ffs_data *ffs = file->private_data;
+	unsigned int mask = POLLWRNORM;
+	int ret;
+
+	poll_wait(file, &ffs->ev.waitq, wait);
+
+	ret = ffs_mutex_lock(&ffs->mutex, file->f_flags & O_NONBLOCK);
+	if (unlikely(ret < 0))
+		return mask;
+
+	switch (ffs->state) {
+	case FFS_READ_DESCRIPTORS:
+	case FFS_READ_STRINGS:
+		mask |= POLLOUT;
+		break;
+
+	case FFS_ACTIVE:
+		switch (ffs->setup_state) {
+		case FFS_NO_SETUP:
+			if (ffs->ev.count)
+				mask |= POLLIN;
+			break;
+
+		case FFS_SETUP_PENDING:
+		case FFS_SETUP_CANCELED:
+			mask |= (POLLIN | POLLOUT);
+			break;
+		}
+		break;
+
+	case FFS_CLOSING:
+		break;
+	}
+
+	mutex_unlock(&ffs->mutex);
+
+	return mask;
+}
+
 static const struct file_operations ffs_ep0_operations = {
 	.llseek =	no_llseek,
 
@@ -741,6 +802,7 @@ static const struct file_operations ffs_ep0_operations = {
 	.read =		ffs_ep0_read,
 	.release =	ffs_ep0_release,
 	.unlocked_ioctl =	ffs_ep0_ioctl,
+	.poll =		ffs_ep0_poll,
 };
 
 
@@ -758,8 +820,58 @@ static void ffs_epfile_io_complete(struct usb_ep *_ep, struct usb_request *req)
 	}
 }
 
-static ssize_t ffs_epfile_io(struct file *file,
-			     char __user *buf, size_t len, int read)
+static void ffs_user_copy_worker(struct work_struct *work)
+{
+	struct ffs_io_data *io_data = container_of(work, struct ffs_io_data,
+						   work);
+	int ret = io_data->req->status ? io_data->req->status :
+					 io_data->req->actual;
+
+	if (io_data->read && ret > 0) {
+		unsigned long i;
+		size_t pos = 0;
+
+		ret = min_t(int, ret, io_data->len);
+
+		use_mm(io_data->mm);
+		for (i = 0; i < io_data->nr_segs; i++) {
+			size_t len = min_t(size_t, ret - pos,
+					   io_data->iovec[i].iov_len);
+			if (!len)
+				break;
+			if (unlikely(copy_to_user(io_data->iovec[i].iov_base,
+						  &io_data->buf[pos], len))) {
+				ret = -EFAULT;
+				break;
+			}
+			pos += len;
+		}
+		unuse_mm(io_data->mm);
+	}
+
+	aio_complete(io_data->kiocb, ret, ret);
+
+	usb_ep_free_request(io_data->ep, io_data->req);
+
+	io_data->kiocb->private = NULL;
+	if (io_data->read)
+		kfree(io_data->iovec);
+	kfree(io_data->buf);
+	kfree(io_data);
+}
+
+static void ffs_epfile_async_io_complete(struct usb_ep *_ep,
+					 struct usb_request *req)
+{
+	struct ffs_io_data *io_data = req->context;
+
+	ENTER();
+
+	INIT_WORK(&io_data->work, ffs_user_copy_worker);
+	schedule_work(&io_data->work);
+}
+
+static ssize_t ffs_epfile_io(struct file *file, struct ffs_io_data *io_data)
 {
 	struct ffs_epfile *epfile = file->private_data;
 	struct ffs_ep *ep;
@@ -767,9 +879,10 @@ static ssize_t ffs_epfile_io(struct file *file,
 	char *data = NULL;
 	ssize_t ret;
 	int halt;
-	int buffer_len = 0;
+	size_t buffer_len = 0;
 
-	pr_debug("%s: len %lld, read %d\n", __func__, (u64)len, read);
+	pr_debug("%s: len %lld, read %d\n", __func__, (u64)io_data->len,
+		 io_data->read);
 
 	goto first_try;
 	do {
@@ -799,7 +912,7 @@ first_try:
 			}
 
 			/* Don't wait on write if device is offline */
-			if (!read) {
+			if (!io_data->read) {
 				ret = -ENODEV;
 				goto error;
 			}
@@ -820,11 +933,8 @@ first_try:
 			}
 		}
 
-		buffer_len = !read ? len : round_up(len,
-						ep->ep->desc->wMaxPacketSize);
-
 		/* Do we halt? */
-		halt = !read == !epfile->in;
+		halt = !io_data->read == !epfile->in;
 		if (halt && epfile->isoc) {
 			ret = -EINVAL;
 			goto error;
@@ -832,6 +942,17 @@ first_try:
 
 		/* Allocate & copy */
 		if (!halt && !data) {
+			spin_lock_irq(&epfile->ffs->eps_lock);
+			if (epfile->ep != ep || !ep->ep || !ep->ep->desc) {
+				spin_unlock_irq(&epfile->ffs->eps_lock);
+				ret = -ESHUTDOWN;
+				goto error;
+			}
+			buffer_len = !io_data->read ? io_data->len :
+				round_up(io_data->len,
+					 ep->ep->desc->wMaxPacketSize);
+			spin_unlock_irq(&epfile->ffs->eps_lock);
+
 #if defined(CONFIG_64BIT) && defined(CONFIG_MTK_LM_MODE)
 			data = kzalloc(buffer_len, GFP_KERNEL | GFP_DMA);
 #else
@@ -840,10 +961,32 @@ first_try:
 			if (unlikely(!data))
 				return -ENOMEM;
 
-			if (!read &&
-			    unlikely(__copy_from_user(data, buf, len))) {
-				ret = -EFAULT;
-				goto error;
+			if (!io_data->read) {
+				if (io_data->aio) {
+					unsigned long i;
+					size_t pos = 0;
+
+					for (i = 0; i < io_data->nr_segs; i++) {
+						size_t seg = io_data->iovec[i].iov_len;
+
+						if (pos + seg > buffer_len) {
+							ret = -EINVAL;
+							goto error;
+						}
+						if (unlikely(copy_from_user(&data[pos],
+							     io_data->iovec[i].iov_base,
+							     seg))) {
+							ret = -EFAULT;
+							goto error;
+						}
+						pos += seg;
+					}
+				} else if (unlikely(__copy_from_user(data,
+						    io_data->buf,
+						    io_data->len))) {
+					ret = -EFAULT;
+					goto error;
+				}
 			}
 		}
 
@@ -871,6 +1014,35 @@ first_try:
 			usb_ep_set_halt(ep->ep);
 		spin_unlock_irq(&epfile->ffs->eps_lock);
 		ret = -EBADMSG;
+	} else if (io_data->aio) {
+		struct usb_request *req = usb_ep_alloc_request(ep->ep, GFP_ATOMIC);
+
+		if (unlikely(!req)) {
+			spin_unlock_irq(&epfile->ffs->eps_lock);
+			mutex_unlock(&epfile->mutex);
+			ret = -ENOMEM;
+			goto error;
+		}
+
+		req->buf      = data;
+		req->length   = buffer_len;
+		io_data->buf  = data;
+		io_data->ep   = ep->ep;
+		io_data->req  = req;
+		req->context  = io_data;
+		req->complete = ffs_epfile_async_io_complete;
+
+		ret = usb_ep_queue(ep->ep, req, GFP_ATOMIC);
+		if (unlikely(ret)) {
+			usb_ep_free_request(ep->ep, req);
+			spin_unlock_irq(&epfile->ffs->eps_lock);
+			mutex_unlock(&epfile->mutex);
+			goto error;
+		}
+
+		spin_unlock_irq(&epfile->ffs->eps_lock);
+		mutex_unlock(&epfile->mutex);
+		return -EIOCBQUEUED;
 	} else {
 		/* Fire the request */
 		struct completion *done;
@@ -880,7 +1052,7 @@ first_try:
 		req->buf      = data;
 		req->length   = buffer_len;
 
-		if (read) {
+		if (io_data->read) {
 			reinit_completion(&ffs->epout_completion);
 			req->context  = done = &ffs->epout_completion;
 		} else {
@@ -915,10 +1087,11 @@ first_try:
 			else
 				ret = -ENODEV;
 			spin_unlock_irq(&epfile->ffs->eps_lock);
-			if (read && ret > 0) {
-				if (ret > len)
+			if (io_data->read && ret > 0) {
+				if (ret > io_data->len)
 					ret = -EOVERFLOW;
-				else if (unlikely(copy_to_user(buf, data, ret)))
+				else if (unlikely(copy_to_user(io_data->buf,
+						  data, ret)))
 					ret = -EFAULT;
 			}
 		}
@@ -934,17 +1107,123 @@ static ssize_t
 ffs_epfile_write(struct file *file, const char __user *buf, size_t len,
 		 loff_t *ptr)
 {
+	struct ffs_io_data io_data;
+
 	ENTER();
 
-	return ffs_epfile_io(file, (char __user *)buf, len, 0);
+	io_data.aio = false;
+	io_data.read = false;
+	io_data.buf = (char __user *)buf;
+	io_data.len = len;
+
+	return ffs_epfile_io(file, &io_data);
 }
 
 static ssize_t
 ffs_epfile_read(struct file *file, char __user *buf, size_t len, loff_t *ptr)
 {
+	struct ffs_io_data io_data;
+
 	ENTER();
 
-	return ffs_epfile_io(file, buf, len, 1);
+	io_data.aio = false;
+	io_data.read = true;
+	io_data.buf = buf;
+	io_data.len = len;
+
+	return ffs_epfile_io(file, &io_data);
+}
+
+static int ffs_aio_cancel(struct kiocb *kiocb)
+{
+	struct ffs_io_data *io_data = kiocb->private;
+	struct ffs_epfile *epfile = kiocb->ki_filp->private_data;
+	int value;
+
+	ENTER();
+
+	spin_lock_irq(&epfile->ffs->eps_lock);
+	if (likely(io_data && io_data->ep && io_data->req))
+		value = usb_ep_dequeue(io_data->ep, io_data->req);
+	else
+		value = -EINVAL;
+	spin_unlock_irq(&epfile->ffs->eps_lock);
+
+	return value;
+}
+
+static ssize_t ffs_epfile_aio_write(struct kiocb *kiocb,
+				    const struct iovec *iovec,
+				    unsigned long nr_segs, loff_t loff)
+{
+	struct ffs_io_data *io_data;
+	ssize_t ret;
+
+	ENTER();
+
+	io_data = kzalloc(sizeof(*io_data), GFP_KERNEL);
+	if (unlikely(!io_data))
+		return -ENOMEM;
+
+	io_data->aio = true;
+	io_data->read = false;
+	io_data->kiocb = kiocb;
+	io_data->iovec = iovec;
+	io_data->nr_segs = nr_segs;
+	io_data->len = kiocb->ki_nbytes;
+	io_data->mm = current->mm;
+
+	kiocb->private = io_data;
+	kiocb_set_cancel_fn(kiocb, ffs_aio_cancel);
+
+	ret = ffs_epfile_io(kiocb->ki_filp, io_data);
+	if (ret != -EIOCBQUEUED) {
+		kiocb->private = NULL;
+		kfree(io_data);
+	}
+	return ret;
+}
+
+static ssize_t ffs_epfile_aio_read(struct kiocb *kiocb,
+				   const struct iovec *iovec,
+				   unsigned long nr_segs, loff_t loff)
+{
+	struct ffs_io_data *io_data;
+	struct iovec *iovec_copy;
+	ssize_t ret;
+
+	ENTER();
+
+	iovec_copy = kmalloc_array(nr_segs, sizeof(*iovec_copy), GFP_KERNEL);
+	if (unlikely(!iovec_copy))
+		return -ENOMEM;
+
+	memcpy(iovec_copy, iovec, sizeof(struct iovec) * nr_segs);
+
+	io_data = kzalloc(sizeof(*io_data), GFP_KERNEL);
+	if (unlikely(!io_data)) {
+		kfree(iovec_copy);
+		return -ENOMEM;
+	}
+
+	io_data->aio = true;
+	io_data->read = true;
+	io_data->kiocb = kiocb;
+	io_data->iovec = iovec_copy;
+	io_data->nr_segs = nr_segs;
+	io_data->len = kiocb->ki_nbytes;
+	io_data->mm = current->mm;
+
+	kiocb->private = io_data;
+	kiocb_set_cancel_fn(kiocb, ffs_aio_cancel);
+
+	ret = ffs_epfile_io(kiocb->ki_filp, io_data);
+	if (ret != -EIOCBQUEUED) {
+		kiocb->private = NULL;
+		kfree(iovec_copy);
+		kfree(io_data);
+	}
+	return ret;
 }
 
 static int
@@ -1021,6 +1300,8 @@ static const struct file_operations ffs_epfile_operations = {
 	.open =		ffs_epfile_open,
 	.write =	ffs_epfile_write,
 	.read =		ffs_epfile_read,
+	.aio_write =	ffs_epfile_aio_write,
+	.aio_read =	ffs_epfile_aio_read,
 	.release =	ffs_epfile_release,
 	.unlocked_ioctl =	ffs_epfile_ioctl,
 };
