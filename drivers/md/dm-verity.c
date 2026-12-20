@@ -668,8 +668,10 @@ static int verity_ctr(struct dm_target *ti, unsigned argc, char **argv)
 		goto bad;
 	}
 
-	if (argc != 10) {
-		ti->error = "Invalid argument count: exactly 10 arguments required";
+	/* Newer avbtool appends optional parameters (e.g. "1 check_at_most_once");
+	 * ignore arguments beyond the first 10 so Android 13 APEX verity tables load. */
+	if (argc < 10) {
+		ti->error = "Invalid argument count: at least 10 arguments required";
 		r = -EINVAL;
 		goto bad;
 	}
