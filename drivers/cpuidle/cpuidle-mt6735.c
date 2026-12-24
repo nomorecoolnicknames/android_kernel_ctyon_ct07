@@ -106,6 +106,14 @@ static struct cpuidle_driver mt6735_cpuidle_driver = {
 
 #ifdef CONFIG_ARM64
 
+/*
+ * CT07: dpidle and SODI have never run on this board, so they stay off unless
+ * cpuidle_mt6735.deep_idle=1. Suspend still needs the per-cpu PSCI states that
+ * cpu_init_idle() sets up below.
+ */
+static bool deep_idle;
+module_param(deep_idle, bool, 0444);
+
 static const struct of_device_id mt6735_idle_state_match[] __initconst = {
 	{ .compatible = "arm,idle-state" },
 	{ },
@@ -134,6 +142,9 @@ int __init mt6735_cpuidle_init(void)
 			return ret;
 		}
 	}
+
+	if (!deep_idle)
+		return 0;
 
 	ret = cpuidle_register(drv, NULL);
 	if (ret) {
